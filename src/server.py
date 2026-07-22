@@ -41,7 +41,16 @@ TOOLS: list[Tool] = [
         description=(
             "Query Google Search Console search analytics. "
             "Returns clicks, impressions, CTR, and average position "
-            "broken down by dimensions (query, page, date, country, device). "
+            "broken down by dimensions. Supports any combination of "
+            "dimensions from query, page, country, device, date, hour — "
+            "e.g. query x device or page x country for non-conversion-"
+            "report breakdowns; there is no limit on how many dimensions "
+            "may be combined, but each may only be requested once. "
+            "'searchAppearance' is also a valid dimension but the GSC API "
+            "requires it to be queried alone (400 error if combined with "
+            "any other dimension); use the "
+            "'gsc_search_appearance_breakdown' tool instead if you need "
+            "searchAppearance crossed with query/page/device/etc. "
             "Supports filtering by dimension values and search type "
             "(web, image, video, discover, news). "
             "Paginates automatically; use rowLimit to cap results."
@@ -74,6 +83,7 @@ TOOLS: list[Tool] = [
                             "country",
                             "device",
                             "date",
+                            "hour",
                             "searchAppearance",
                         ],
                     },
@@ -136,10 +146,11 @@ TOOLS: list[Tool] = [
                 },
                 "dataState": {
                     "type": "string",
-                    "enum": ["all", "final"],
+                    "enum": ["all", "final", "hourly_all"],
                     "description": (
                         "'all' includes fresh data (may change), "
-                        "'final' only confirmed data."
+                        "'final' only confirmed data, 'hourly_all' pairs "
+                        "with the 'hour' dimension for hourly data."
                     ),
                 },
                 "rowLimit": {
@@ -148,6 +159,91 @@ TOOLS: list[Tool] = [
                 },
             },
             "required": ["startDate", "endDate"],
+        },
+    ),
+    Tool(
+        name="gsc_search_appearance_breakdown",
+        description=(
+            "Break down Google Search Console search analytics by "
+            "searchAppearance type (e.g. AMP, rich results, video), "
+            "crossed with other dimensions such as query/page/device. "
+            "The GSC API forbids combining 'searchAppearance' with other "
+            "dimensions in a single request, so this tool runs the "
+            "documented two-step workaround under the hood: first it "
+            "enumerates the search appearance types present in the date "
+            "range, then it runs one filtered sub-query per type using "
+            "subDimensions as the group-by. Each result row is tagged "
+            "with its searchAppearance type. This is an auxiliary/"
+            "technical-SEO tool (e.g. 'which queries drive rich result "
+            "impressions'), not for standard conversion reporting."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "siteUrl": {
+                    "type": "string",
+                    "description": (
+                        "GSC site URL, e.g. 'sc-domain:example.com'. "
+                        "Omit to use SITE_URL from env."
+                    ),
+                },
+                "startDate": {
+                    "type": "string",
+                    "description": "Start date in YYYY-MM-DD format (Pacific Time).",
+                },
+                "endDate": {
+                    "type": "string",
+                    "description": "End date in YYYY-MM-DD format (Pacific Time).",
+                },
+                "subDimensions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "query",
+                            "page",
+                            "country",
+                            "device",
+                            "date",
+                            "hour",
+                        ],
+                    },
+                    "description": (
+                        "Dimensions to break down within each search "
+                        "appearance type, e.g. ['query'] or "
+                        "['page', 'device']. Must not include "
+                        "'searchAppearance' itself; no duplicate "
+                        "dimensions."
+                    ),
+                },
+                "searchType": {
+                    "type": "string",
+                    "enum": ["web", "image", "video", "discover", "googleNews", "news"],
+                    "description": "Search type filter. Defaults to 'web'.",
+                },
+                "rowLimit": {
+                    "type": "integer",
+                    "description": (
+                        "Max total data rows across all search appearance "
+                        "types combined. Omit to fetch all."
+                    ),
+                },
+                "aggregationType": {
+                    "type": "string",
+                    "enum": ["auto", "byPage", "byProperty"],
+                    "description": "How to aggregate results.",
+                },
+                "dataState": {
+                    "type": "string",
+                    "enum": ["all", "final", "hourly_all"],
+                    "description": (
+                        "'all' includes fresh data (may change), "
+                        "'final' only confirmed data, 'hourly_all' pairs "
+                        "with the 'hour' dimension for hourly data."
+                    ),
+                },
+            },
+            "required": ["startDate", "endDate", "subDimensions"],
         },
     ),
     Tool(
@@ -283,6 +379,17 @@ async def call_tool(name: str, arguments: dict):
                 aggregation_type=arguments.get("aggregationType"),
                 data_state=arguments.get("dataState"),
                 row_limit=arguments.get("rowLimit"),
+            )
+        elif name == "gsc_search_appearance_breakdown":
+            result = await search_analytics.group_by_search_appearance(
+                site_url=site_url,
+                start_date=arguments["startDate"],
+                end_date=arguments["endDate"],
+                sub_dimensions=arguments["subDimensions"],
+                search_type=arguments.get("searchType", "web"),
+                row_limit=arguments.get("rowLimit"),
+                aggregation_type=arguments.get("aggregationType"),
+                data_state=arguments.get("dataState"),
             )
         elif name == "gsc_inspect_url":
             result = await url_inspection.inspect_url(

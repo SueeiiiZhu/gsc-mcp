@@ -431,3 +431,183 @@ async def test_group_by_search_appearance_respects_row_limit_across_types(monkey
     # applies to the per-type data queries in step 2.
     assert fake_client.requests[0]["json"]["rowLimit"] == sa._MAX_ROWS_PER_PAGE
     assert fake_client.requests[1]["json"]["rowLimit"] == 1
+
+
+# ---------------------------------------------------------------------------
+# search_analytics() — scope and optional metrics
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scope_args", [{}, {"scope": "overall"}], ids=["omitted", "explicit"])
+async def test_search_analytics_overall_scope_request_body(monkeypatch, scope_args):
+    fake_client = _patch_client(
+        monkeypatch,
+        responses=[
+            [
+                {"keys": ["/first"], "ctr": 0.1234567},
+                {"keys": ["/second"], "position": 4.567},
+            ]
+        ],
+    )
+    filters = [
+        {
+            "groupType": "and",
+            "filters": [
+                {"dimension": "query", "operator": "equals", "expression": "shoe"}
+            ],
+        }
+    ]
+
+    result = await sa.search_analytics(
+        site_url="sc-domain:example.com",
+        start_date="2026-01-01",
+        end_date="2026-01-07",
+        dimensions=["page"],
+        dimension_filter_groups=filters,
+        aggregation_type="byPage",
+        data_state="final",
+        row_limit=10,
+        **scope_args,
+    )
+
+    assert len(fake_client.requests) == 1
+    assert list(fake_client.requests[0]["json"].items()) == [
+        ("startDate", "2026-01-01"),
+        ("endDate", "2026-01-07"),
+        ("dimensions", ["page"]),
+        ("type", "web"),
+        ("rowLimit", 10),
+        ("startRow", 0),
+        ("dimensionFilterGroups", filters),
+        ("aggregationType", "byPage"),
+        ("dataState", "final"),
+    ] + list(scope_args.items())
+    assert result["scope"] == "overall"
+    assert "notes" not in result
+    assert result["data"][0]["position"] is None
+    assert result["data"][0]["ctr"] == 0.123457
+    assert result["data"][1]["position"] == 4.57
+    assert result["data"][1]["ctr"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("search_type", ["web", "discover"])
+async def test_search_analytics_generative_ai_accepts_first_available_date(
+    monkeypatch, search_type
+):
+    dimensions = ["page", "country", "device", "date", "hour"]
+    fake_client = _patch_client(
+        monkeypatch,
+        responses=[[{"keys": ["/page", "usa", "MOBILE", "2026-05-18", "12"]}]],
+    )
+
+    result = await sa.search_analytics(
+        site_url="sc-domain:example.com",
+        start_date="2026-05-18",
+        end_date="2026-05-20",
+        dimensions=dimensions,
+        search_type=search_type,
+        scope="generativeAi",
+    )
+
+    assert len(fake_client.requests) == 1
+    body = fake_client.requests[0]["json"]
+    assert body["scope"] == "generativeAi"
+    assert body["startDate"] == "2026-05-18"
+    assert body["type"] == search_type
+    assert body["dimensions"] == dimensions
+    assert result["scope"] == "generativeAi"
+    assert "position" in result["notes"].lower()
+    assert "subset of overall" in result["notes"]
+    assert "Do not sum" in result["notes"]
+    assert result["data"][0]["position"] is None
+
+
+@pytest.fixture
+def _fail_on_auth_or_http(monkeypatch):
+    def fail_on_external_access(*args, **kwargs):
+        pytest.fail("Invalid scope combinations must fail before auth or HTTP")
+
+    monkeypatch.setattr(sa, "load_service_account", fail_on_external_access)
+    monkeypatch.setattr(sa, "get_google_access_token", fail_on_external_access)
+    monkeypatch.setattr(sa, "get_client", fail_on_external_access)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("overrides", "error_type", "invalid_value"),
+    [
+        pytest.param(
+            {"dimensions": ["query"]}, sa.DimensionError, "query", id="query"
+        ),
+        pytest.param(
+            {"dimensions": ["searchAppearance"]},
+            sa.DimensionError,
+            "searchAppearance",
+            id="search-appearance",
+        ),
+        pytest.param({"search_type": "image"}, ValueError, "image", id="image"),
+        pytest.param(
+            {"scope": "overall", "search_type": "image"},
+            ValueError,
+            "image",
+            id="overall-image",
+        ),
+        pytest.param(
+            {"start_date": "2026-05-17"}, ValueError, "2026-05-18", id="too-early"
+        ),
+    ],
+)
+async def test_search_analytics_rejects_invalid_scoped_arguments(
+    _fail_on_auth_or_http, overrides, error_type, invalid_value
+):
+    arguments = {
+        "start_date": "2026-05-18",
+        "dimensions": ["page"],
+        "scope": "generativeAi",
+        **overrides,
+    }
+
+    with pytest.raises(error_type) as exc_info:
+        await sa.search_analytics(
+            site_url="sc-domain:example.com",
+            end_date="2026-05-20",
+            **arguments,
+        )
+
+    assert arguments["scope"] in str(exc_info.value)
+    assert invalid_value in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dimension", ["query", "searchAppearance"])
+async def test_search_analytics_generative_ai_rejects_invalid_filters(
+    _fail_on_auth_or_http, dimension
+):
+    filter_groups = [
+        {
+            "groupType": "and",
+            "filters": [
+                {
+                    "dimension": filter_dimension,
+                    "operator": "equals",
+                    "expression": value,
+                }
+            ],
+        }
+        for filter_dimension, value in [("device", "MOBILE"), (dimension, "example")]
+    ]
+
+    with pytest.raises(sa.DimensionError) as exc_info:
+        await sa.search_analytics(
+            site_url="sc-domain:example.com",
+            start_date="2026-05-18",
+            end_date="2026-05-20",
+            dimensions=["page"],
+            dimension_filter_groups=filter_groups,
+            scope="generativeAi",
+        )
+
+    assert "generativeAi" in str(exc_info.value)
+    assert dimension in str(exc_info.value)

@@ -97,6 +97,21 @@ TOOLS: list[Tool] = [
                     "enum": ["web", "image", "video", "discover", "googleNews", "news"],
                     "description": "Search type filter. Defaults to 'web'.",
                 },
+                "scope": {
+                    "type": "string",
+                    "enum": ["overall", "generativeAi"],
+                    "default": "overall",
+                    "description": (
+                        "Supported with searchType 'web' or 'discover'. "
+                        "'overall' already includes AI results. 'generativeAi' "
+                        "covers AI Overviews and AI Mode only, starting 2026-05-18. "
+                        "Do not sum the scopes. Position is unavailable for "
+                        "'generativeAi' scope and for 'discover' or 'googleNews' search types. "
+                        "For 'generativeAi', specify grouping dimensions from page, "
+                        "country, device, date, or hour, and omit filters on query "
+                        "and searchAppearance."
+                    ),
+                },
                 "dimensionFilterGroups": {
                     "type": "array",
                     "items": {
@@ -348,8 +363,11 @@ async def list_tools() -> list[Tool]:
 @mcp.call_tool()
 async def call_tool(name: str, arguments: dict):
     try:
-        exit_ip = await get_exit_ip()
-        logger.info("exit IP: %s", exit_ip)
+        exit_ip = None
+        # Scoped queries must validate before any network request.
+        if name != "gsc_search_analytics" or "scope" not in arguments:
+            exit_ip = await get_exit_ip()
+            logger.info("exit IP: %s", exit_ip)
 
         if name == "gsc_health_check":
             from src.proxy_router import get_client
@@ -379,6 +397,7 @@ async def call_tool(name: str, arguments: dict):
                 aggregation_type=arguments.get("aggregationType"),
                 data_state=arguments.get("dataState"),
                 row_limit=arguments.get("rowLimit"),
+                scope=arguments.get("scope"),
             )
         elif name == "gsc_search_appearance_breakdown":
             result = await search_analytics.group_by_search_appearance(
@@ -409,6 +428,9 @@ async def call_tool(name: str, arguments: dict):
         else:
             result = {"error": f"Tool {name!r} not found"}
 
+        if exit_ip is None:
+            exit_ip = await get_exit_ip()
+            logger.info("exit IP: %s", exit_ip)
         output = {"_exitIp": exit_ip, **result} if isinstance(result, dict) else result
         return [TextContent(type="text", text=json.dumps(output, indent=2))]
 

@@ -1,6 +1,7 @@
 """Google Search Console Search Analytics API."""
 
 from collections import Counter
+from datetime import date
 from urllib.parse import quote
 
 import httpx
@@ -113,13 +114,14 @@ async def _run_query(
     aggregation_type: str | None,
     data_state: str | None,
     row_limit: int | None,
+    scope: str | None = None,
 ) -> list[dict]:
     """Run a paginated searchAnalytics.query call and return the raw rows.
 
     Shared by `search_analytics()` and `group_by_search_appearance()` so
     pagination/body-assembly logic lives in exactly one place. Returns the
-    raw GSC row dicts (each with 'keys', 'clicks', 'impressions', 'ctr',
-    'position') — callers are responsible for shaping them into records.
+    raw GSC row dicts (with 'keys' and the metrics provided by Google) —
+    callers are responsible for shaping them into records.
     """
     encoded_site = quote(site_url, safe="")
     url = f"{_GSC_BASE}/sites/{encoded_site}/searchAnalytics/query"
@@ -151,6 +153,8 @@ async def _run_query(
             body["aggregationType"] = aggregation_type
         if data_state:
             body["dataState"] = data_state
+        if scope is not None:
+            body["scope"] = scope
 
         r = await client.post(url, headers=headers, json=body)
         r.raise_for_status()
@@ -172,8 +176,8 @@ def _row_to_record(row: dict, dimensions: list[str]) -> dict:
     record: dict = dict(zip(dimensions, keys))
     record["clicks"] = row.get("clicks")
     record["impressions"] = row.get("impressions")
-    record["ctr"] = round(row.get("ctr", 0), 6)
-    record["position"] = round(row.get("position", 0), 2)
+    record["ctr"] = round(row["ctr"], 6) if "ctr" in row else None
+    record["position"] = round(row["position"], 2) if "position" in row else None
     return record
 
 
@@ -187,11 +191,13 @@ async def search_analytics(
     aggregation_type: str | None = None,
     data_state: str | None = None,
     row_limit: int | None = None,
+    scope: str | None = None,
 ) -> dict:
     """Query Search Console search analytics for a site.
 
     Returns clicks, impressions, CTR, and average position broken down
-    by the requested dimensions. Paginates automatically.
+    by the requested dimensions. Missing metrics are returned as null.
+    Paginates automatically.
 
     Supports any combination of dimensions from {query, page, country,
     device, date, hour, searchAppearance} — e.g. query x device or
@@ -207,6 +213,33 @@ async def search_analytics(
     """
     if dimensions is None:
         dimensions = ["query", "page", "date"]
+
+    if scope == "generativeAi":
+        # Based on third-party reports, assume Google rejects grouping and
+        # filtering by query and searchAppearance for this scope.
+        unsupported_dimensions = {"query", "searchAppearance"}
+        if unsupported_dimensions.intersection(dimensions):
+            raise DimensionError(
+                "scope='generativeAi' cannot group by query or searchAppearance. "
+                "Choose dimensions from page, country, device, date, and hour."
+            )
+        for group in dimension_filter_groups or []:
+            for dimension_filter in group.get("filters", []):
+                dimension = dimension_filter.get("dimension")
+                if dimension in unsupported_dimensions:
+                    raise DimensionError(
+                        f"scope='generativeAi' cannot filter by {dimension}."
+                    )
+        if date.fromisoformat(start_date) < date(2026, 5, 18):
+            raise ValueError(
+                "scope='generativeAi' requires startDate on or after 2026-05-18."
+            )
+
+    if scope is not None and search_type not in {"web", "webMultimodal", "discover"}:
+        raise ValueError(
+            f"scope={scope!r} is not supported with searchType={search_type!r}."
+        )
+
     _validate_dimensions(dimensions)
 
     sa_info = load_service_account()
@@ -225,18 +258,26 @@ async def search_analytics(
             aggregation_type=aggregation_type,
             data_state=data_state,
             row_limit=row_limit,
+            scope=scope,
         )
 
     all_rows = [_row_to_record(row, dimensions) for row in raw_rows]
 
-    return {
+    result = {
         "siteUrl": site_url,
         "dateRange": {"startDate": start_date, "endDate": end_date},
         "searchType": search_type,
+        "scope": scope if scope is not None else "overall",
         "dimensions": dimensions,
         "rowCount": len(all_rows),
         "data": all_rows,
     }
+    if scope == "generativeAi":
+        result["notes"] = (
+            "Google does not provide position for generativeAi. "
+            "generativeAi is a subset of overall. Do not sum the two scopes."
+        )
+    return result
 
 
 async def group_by_search_appearance(

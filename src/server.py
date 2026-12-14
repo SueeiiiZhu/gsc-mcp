@@ -41,9 +41,9 @@ TOOLS: list[Tool] = [
         description=(
             "Query Google Search Console search analytics. "
             "Returns clicks, impressions, CTR, and average position "
-            "broken down by dimensions. CTR and position are null when Google "
-            "does not return them (e.g. 'generativeAi' scope, 'discover' or "
-            "'googleNews' search types). Supports any combination of "
+            "broken down by dimensions. Position is null for the 'generativeAi' "
+            "scope and for the 'discover' and 'googleNews' search types. Any "
+            "metric Google omits is returned as null. Supports any combination of "
             "dimensions from query, page, country, device, date, hour — "
             "e.g. query x device or page x country for non-conversion-"
             "report breakdowns; there is no limit on how many dimensions "

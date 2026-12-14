@@ -162,6 +162,27 @@ def test_validate_sub_dimensions_rejects_duplicates():
         sa._validate_sub_dimensions(["query", "query"])
 
 
+@pytest.mark.parametrize(
+    ("metrics", "expected_ctr", "expected_position"),
+    [
+        pytest.param({"ctr": None, "position": 1.0}, None, 1.0, id="null-ctr"),
+        pytest.param({"ctr": 0.5, "position": None}, 0.5, None, id="null-position"),
+        pytest.param(
+            {"ctr": 0.12345678, "position": 12.3456},
+            0.123457,
+            12.35,
+            id="rounded-metrics",
+        ),
+        pytest.param({}, None, None, id="missing-metrics"),
+    ],
+)
+def test_row_to_record_maps_ctr_and_position(metrics, expected_ctr, expected_position):
+    record = sa._row_to_record(metrics, [])
+
+    assert record["ctr"] == expected_ctr
+    assert record["position"] == expected_position
+
+
 # ---------------------------------------------------------------------------
 # search_analytics() — default behavior unchanged, validation wired in
 # ---------------------------------------------------------------------------

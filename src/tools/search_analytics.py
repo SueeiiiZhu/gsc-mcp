@@ -176,8 +176,10 @@ def _row_to_record(row: dict, dimensions: list[str]) -> dict:
     record: dict = dict(zip(dimensions, keys))
     record["clicks"] = row.get("clicks")
     record["impressions"] = row.get("impressions")
-    record["ctr"] = round(row["ctr"], 6) if "ctr" in row else None
-    record["position"] = round(row["position"], 2) if "position" in row else None
+    ctr = row.get("ctr")
+    position = row.get("position")
+    record["ctr"] = round(ctr, 6) if ctr is not None else None
+    record["position"] = round(position, 2) if position is not None else None
     return record
 
 

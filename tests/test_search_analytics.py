@@ -492,6 +492,26 @@ async def test_search_analytics_overall_scope_request_body(monkeypatch, scope_ar
 
 
 @pytest.mark.asyncio
+async def test_search_analytics_overall_scope_with_image(monkeypatch):
+    fake_client = _patch_client(monkeypatch, responses=[[]])
+
+    result = await sa.search_analytics(
+        site_url="sc-domain:example.com",
+        start_date="2026-05-18",
+        end_date="2026-05-20",
+        dimensions=["page"],
+        search_type="image",
+        scope="overall",
+    )
+
+    assert len(fake_client.requests) == 1
+    body = fake_client.requests[0]["json"]
+    assert body["type"] == "image"
+    assert "scope" not in body
+    assert result["scope"] == "overall"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("search_type", ["web", "discover"])
 async def test_search_analytics_generative_ai_accepts_first_available_date(
     monkeypatch, search_type
@@ -548,12 +568,6 @@ def _fail_on_auth_or_http(monkeypatch):
             id="search-appearance",
         ),
         pytest.param({"search_type": "image"}, ValueError, "image", id="image"),
-        pytest.param(
-            {"scope": "overall", "search_type": "image"},
-            ValueError,
-            "image",
-            id="overall-image",
-        ),
         pytest.param(
             {"start_date": "2026-05-17"}, ValueError, "2026-05-18", id="too-early"
         ),

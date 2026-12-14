@@ -41,7 +41,9 @@ TOOLS: list[Tool] = [
         description=(
             "Query Google Search Console search analytics. "
             "Returns clicks, impressions, CTR, and average position "
-            "broken down by dimensions. Supports any combination of "
+            "broken down by dimensions. CTR and position are null when Google "
+            "does not return them (e.g. 'generativeAi' scope, 'discover' or "
+            "'googleNews' search types). Supports any combination of "
             "dimensions from query, page, country, device, date, hour — "
             "e.g. query x device or page x country for non-conversion-"
             "report breakdowns; there is no limit on how many dimensions "
@@ -102,7 +104,7 @@ TOOLS: list[Tool] = [
                     "enum": ["overall", "generativeAi"],
                     "default": "overall",
                     "description": (
-                        "Supported with searchType 'web' or 'discover'. "
+                        "'generativeAi' is supported only with searchType 'web' or 'discover'. "
                         "'overall' already includes AI results. 'generativeAi' "
                         "covers AI Overviews and AI Mode only, starting 2026-05-18. "
                         "Do not sum the scopes. Position is unavailable for "

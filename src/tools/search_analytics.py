@@ -214,6 +214,7 @@ async def search_analytics(
     if dimensions is None:
         dimensions = ["query", "page", "date"]
 
+    supports_scope = search_type in {"web", "webMultimodal", "discover"}
     if scope == "generativeAi":
         # Based on third-party reports, assume Google rejects grouping and
         # filtering by query and searchAppearance for this scope.
@@ -221,24 +222,26 @@ async def search_analytics(
         if unsupported_dimensions.intersection(dimensions):
             raise DimensionError(
                 "scope='generativeAi' cannot group by query or searchAppearance. "
-                "Choose dimensions from page, country, device, date, and hour."
+                "Choose dimensions from page, country, device, date, and hour. "
+                "(restriction based on reported API behaviour)"
             )
         for group in dimension_filter_groups or []:
             for dimension_filter in group.get("filters", []):
                 dimension = dimension_filter.get("dimension")
                 if dimension in unsupported_dimensions:
                     raise DimensionError(
-                        f"scope='generativeAi' cannot filter by {dimension}."
+                        f"scope='generativeAi' cannot filter by {dimension}. "
+                        "(restriction based on reported API behaviour)"
                     )
         if date.fromisoformat(start_date) < date(2026, 5, 18):
             raise ValueError(
                 "scope='generativeAi' requires startDate on or after 2026-05-18."
             )
 
-    if scope is not None and search_type not in {"web", "webMultimodal", "discover"}:
-        raise ValueError(
-            f"scope={scope!r} is not supported with searchType={search_type!r}."
-        )
+        if not supports_scope:
+            raise ValueError(
+                f"scope={scope!r} is not supported with searchType={search_type!r}."
+            )
 
     _validate_dimensions(dimensions)
 
@@ -258,7 +261,7 @@ async def search_analytics(
             aggregation_type=aggregation_type,
             data_state=data_state,
             row_limit=row_limit,
-            scope=scope,
+            scope=None if scope == "overall" and not supports_scope else scope,
         )
 
     all_rows = [_row_to_record(row, dimensions) for row in raw_rows]
